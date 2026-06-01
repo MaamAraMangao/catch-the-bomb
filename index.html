@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Catch the Bomb - PE Movement Game</title>
+    
+    <!-- Load Google MediaPipe AI Tracking Frameworks -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/face-landmarks-detection"></script>
+
+    <style>
+        :root {
+            --bomb-lifetime: 3s; 
+            --main-gradient: linear-gradient(135deg, #2ecc71, #e67e22);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            user-select: none;
+        }
+
+        body {
+            background: var(--main-gradient);
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            color: #2c3e50;
+        }
+
+        #game-wrapper {
+            background: rgba(255, 255, 255, 0.95);
+            width: 95vw;
+            max-width: 1100px;
+            height: 85vh;
+            border-radius: 20px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+            display: grid;
+            grid-template-columns: 1fr 300px;
+            overflow: hidden;
+        }
+
+        /* Screens Management */
+        #main-stage {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        .screen {
+            padding: 30px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            background: rgba(255, 255, 255, 0.95);
+            z-index: 8;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            color: #d35400;
+            margin-bottom: 10px;
+        }
+
+        .instructions-box {
+            background: #fff8f0;
+            padding: 15px;
+            border-radius: 10px;
+            border: 2px solid #e67e22;
+            margin-bottom: 20px;
+            font-size: 0.95rem;
+            line-height: 1.4;
+            max-width: 550px;
+        }
+
+        input[type="text"] {
+            padding: 12px 20px;
+            width: 60%;
+            border: 2px solid #ddd;
+            border-radius: 25px;
+            margin-bottom: 15px;
+            font-size: 1.1rem;
+            text-align: center;
+            outline: none;
+        }
+
+        .mode-container {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .mode-btn {
+            padding: 10px 20px;
+            border: 2px solid #ddd;
+            border-radius: 20px;
+            background: white;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+
+        .mode-btn.active {
+            background: #e67e22;
+            color: white;
+            border-color: #d35400;
+        }
+
+        .primary-btn {
+            background: #2ecc71;
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border-radius: 30px;
+            cursor: pointer;
+        }
+
+        .primary-btn:disabled {
+            background: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        /* Active Gameplay Arena */
+        #screen-play {
+            width: 100%;
+            height: 100%;
+            padding: 0;
+            background: #000;
+        }
+
+        #play-area {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        /* Camera Feed Mirror Layer */
+        #webcam {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirrors webcam view for intuitive movement */
+            opacity: 0.4; /* Keep transparent so floating game elements stand out */
+        }
+
+        #stats-bar {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            right: 15px;
+            display: flex;
+            justify-content: space-between;
+            z-index: 20;
+        }
+
+        .stat-item {
+            background: rgba(255,255,255,0.9);
+            padding: 8px 18px;
+            border-radius: 15px;
+            font-weight: bold;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        /* Head Tracking Target Cursor Overlay */
+        #nose-cursor {
+            position: absolute;
+            width: 24px;
+            height: 24px;
+            border: 3px solid #ff2a2a;
+            background: rgba(255, 42, 42, 0.4);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none; /* Allows transparent positioning evaluation */
+            z-index: 99;
+            box-shadow: 0 0 10px #ff2a2a;
+        }
+
+        /* Interactive Target Bombs Layout Elements */
+        .bomb {
+            position: absolute;
+            width: 70px;
+            height: 70px;
+            border-radius: 50%;
+            box-shadow: inset -5px -5px 12px rgba(0,0,0,0.4), 0 4px 8px rgba(0,0,0,0.3);
+            animation: shrinkOut var(--bomb-lifetime) linear forwards;
+            z-index: 10;
+        }
+
+        @keyframes shrinkOut {
+            0% { transform: scale(1); opacity: 1; }
+            90% { opacity: 1; }
+            100% { transform: scale(0); opacity: 0; }
+        }
+
+        /* Sidebar & Leaderboard Row Styles */
+        #sidebar {
+            background: #fff;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            border-left: 2px solid #ddd;
+            z-index: 15;
+        }
+
+        .leaderboard-list {
+            list-style: none;
+            overflow-y: auto;
+            margin-top: 15px;
+        }
+
+        .leaderboard-entry {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px;
+            border-bottom: 1px solid #eee;
+        }
+
+        .badge {
+            font-size: 0.7rem;
+            padding: 2px 6px;
+            border-radius: 5px;
+            font-weight: bold;
+            color: white;
+            display: block;
+            margin-top: 3px;
+        }
+
+        .b-top1 { background: #e74c3c; } 
+        .b-top2 { background: #e67e22; } 
+        .b-top3 { background: #f1c40f; color: #000; } 
+        .b-others { background: #bdc3c7; } 
+
+        .explosion {
+            position: absolute;
+            width: 100px;
+            height: 100px;
+            background: radial-gradient(circle, #ff5722, #ffc107, transparent);
+            border-radius: 50%;
+            animation: kaboom 0.4s ease-out forwards;
+            pointer-events: none;
+            z-index: 12;
+        }
+
+        @keyframes kaboom {
+            0% { transform: scale(0.1); opacity: 1; }
+            100% { transform: scale(1.6); opacity: 0; }
+        }
+
+        .hidden { display: none !important; }
+        #loading-msg { color: #e67e22; font-weight: bold; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="game-wrapper">
+    
+    <div id="main-stage">
+        
+        <!-- Start/Initialization Screen Layout -->
+        <div id="screen-start" class="screen">
+            <h1>Catch the Bomb</h1>
+            <h2 style="color: #27ae60; margin-bottom: 15px;">🏃 MOVEMENT EDITION</h2>
+            <div class="instructions-box">
+                <strong>PE Motion Tracking Rules:</strong> Stand back from your camera! Move your <b>HEAD</b> to steer the red cursor crosshair. 
+                Move your nose over <b>GREEN</b> and <b>ORANGE</b> bombs (+2 pts). Avoid other colors or you will explode (-1 pt)!
+            </div>
+            
+            <div id="loading-msg">Initializing Tracking AI Engines... Please wait.</div>
+            <input type="text" id="codename" placeholder="Enter Codename..." maxlength="12">
+            
+            <div class="mode-container">
+                <button class="mode-btn active" onclick="setMode('normal', this)">Normal (3.0s)</button>
+                <button class="mode-btn" onclick="setMode('hard', this)">Hard (1.5s)</button>
+            </div>
+
+            <button class="primary-btn" id="start-btn" onclick="startGame()" disabled>LOADING AI...</button>
+        </div>
+
+        <!-- Live Playground Arena Layout Viewports -->
+        <div id="screen-play" class="screen hidden">
+            <div id="play-area">
+                <video id="webcam" autoplay playsinline></video>
+                <div id="nose-cursor"></div>
+                
+                <div id="stats-bar">
+                    <div class="stat-item">Player: <span id="stat-name">---</span></div>
+                    <div class="stat-item">Score: <span id="stat-score">0</span></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Disqualification/Terminal Display View -->
+        <div id="screen-over" class="screen hidden">
+            <h1 id="over-title">BOOM!</h1>
+            <p id="over-msg"></p>
+            <h2 id="final-score" style="margin: 15px 0; font-size: 2.5rem;">0</h2>
+            <button class="primary-btn" onclick="resetToMenu()">TRY AGAIN</button>
+        </div>
+
+    </div>
+
+    <!-- Persistent Classroom Scoreboard Pipeline -->
+    <div id="sidebar">
+        <h3 style="text-align: center; border-bottom: 2px solid #e67e22; padding-bottom: 10px;">🏆 Leaderboard</h3>
+        <div id="leaderboard-container" class="leaderboard-list"></div>
+    </div>
+
+</div>
+
+<script>
+    const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'indigo', 'violet'];
+    const targets = ['green', 'orange'];
+    
+    let score = 0;
+    let currentMode = 'normal';
+    let gameActive = false;
+    let spawnTimer;
+    let detector = null;
+    let webcamElement = document.getElementById('webcam');
+    
+    // Virtual Pointer Coordinates
+    let pointerX = 0;
+    let pointerY = 0;
+
+    // Run Initializer pipeline downstream
+    initTrackingAI();
+    updateLeaderboardUI();
+
+    async function initTrackingAI() {
+        try {
+            const model = faceLandmarksDetection.SupportedModels.MediaPipeFaceMesh;
+            const detectorConfig = {
+                runtime: 'mediapipe',
+                solutionPath: 'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh',
+                refineLandmarks: false
+            };
+            detector = await faceLandmarksDetection.createDetector(model, detectorConfig);
+            
+            document.getElementById('loading-msg').style.display = 'none';
+            const sBtn = document.getElementById('start-btn');
+            sBtn.disabled = false;
+            sBtn.textContent = "START CHALLENGE";
+        } catch (err) {
+            console.error("AI Initialization failed:", err);
+            document.getElementById('loading-msg').textContent = "Error loading camera tracking systems. Reload page.";
+        }
+    }
+
+    function setMode(mode, btn) {
+        currentMode = mode;
+        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.documentElement.style.setProperty('--bomb-lifetime', mode === 'normal' ? '3s' : '1.5s');
+    }
+
+    async function startGame() {
+        const name = document.getElementById('codename').value.trim();
+        if (!name) return alert("Please enter your codename first!");
+
+        // Initialize Local Hardware Camera
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { width: 640, height: 480, facingMode: "user" }, 
+                audio: false 
+            });
+            webcamElement.srcObject = stream;
+        } catch (e) {
+            return alert("Camera access denied! Camera is required for movement mode.");
+        }
+
+        score = 0;
+        gameActive = true;
+        document.getElementById('stat-name').textContent = name;
+        document.getElementById('stat-score').textContent = "0";
+
+        showScreen('screen-play');
+        
+        // Boot Tracking Core loops
+        webcamElement.onloadedmetadata = () => {
+            trackFaceLoop();
+        };
+
+        const interval = currentMode === 'normal' ? 1200 : 750;
+        clearInterval(spawnTimer);
+        spawnTimer = setInterval(createBomb, interval);
+    }
+
+    async function trackFaceLoop() {
+        if (!gameActive) return;
+
+        if (webcamElement.readyState >= 2 && detector) {
+            const faces = await detector.estimateFaces(webcamElement, { flipHorizontal: true });
+            
+            if (faces && faces.length > 0) {
+                // Keypoint index 4 corresponds precisely to the tip of the nose
+                const noseKeypoint = faces[0].keypoints[4];
+                if (noseKeypoint) {
+                    const area = document.getElementById('play-area');
+                    
+                    // Normalize coordinates into current viewport sizing bounds
+                    const targetX = (noseKeypoint.x / webcamElement.videoWidth) * area.clientWidth;
+                    const targetY = (noseKeypoint.y / webcamElement.videoHeight) * area.clientHeight;
+                    
+                    // Smooth tracking filter (linear interpolation)
+                    pointerX += (targetX - pointerX) * 0.3;
+                    pointerY += (targetY - pointerY) * 0.3;
+
+                    const cursor = document.getElementById('nose-cursor');
+                    cursor.style.left = pointerX + 'px';
+                    cursor.style.top = pointerY + 'px';
+
+                    checkCollisions(pointerX, pointerY);
+                }
+            }
+        }
+        requestAnimationFrame(trackFaceLoop);
+    }
+
+    function createBomb() {
+        if (!gameActive) return;
+
+        const area = document.getElementById('play-area');
+        const bomb = document.createElement('div');
+        const color = colors[Math.floor(Math.random() * colors.length)];
+        
+        bomb.className = 'bomb';
+        bomb.style.backgroundColor = color;
+        bomb.dataset.color = color; // Bind for collision engine lookup
+        
+        const maxX = Math.max(area.clientWidth - 80, 50);
+        const maxY = Math.max(area.clientHeight - 80, 50);
+        
+        const x = Math.random() * maxX;
+        const y = Math.random() * (maxY - 60) + 60; 
+        
+        bomb.style.left = x + 'px';
+        bomb.style.top = y + 'px';
+
+        area.appendChild(bomb);
+
+        setTimeout(() => { 
+            if(bomb && bomb.parentNode) bomb.remove(); 
+        }, currentMode === 'normal' ? 3000 : 1500);
+    }
+
+    // Engine Core Collision Intersections Evaluator
+    function checkCollisions(px, py) {
+        const bombs = document.querySelectorAll('.bomb');
+        bombs.forEach(bomb => {
+            const bx = parseFloat(bomb.style.left);
+            const by = parseFloat(bomb.style.top);
+            const radius = 35; // Derived half sizing footprint calculation
+
+            // Find distance between nose pointer center and bomb target center
+            const dist = Math.hypot((bx + radius) - px, (by + radius) - py);
+            
+            if (dist < radius + 12) { // Detection intersection radius bubble boundary matching
+                const color = bomb.dataset.color;
+                bomb.remove();
+                
+                if (targets.includes(color)) {
+                    score += 2;
+                    document.getElementById('stat-score').textContent = score;
+                } else {
+                    createExplosion(bx + radius, by + radius);
+                    score -= 1;
+                    endGame("Explosion triggered! Target game requires precise coordination.");
+                }
+            }
+        });
+    }
+
+    function createExplosion(x, y) {
+        const exp = document.createElement('div');
+        exp.className = 'explosion';
+        exp.style.left = (x - 50) + 'px';
+        exp.style.top = (y - 50) + 'px';
+        document.getElementById('play-area').appendChild(exp);
+        setTimeout(() => exp.remove(), 400);
+    }
+
+    function endGame(msg) {
+        gameActive = false;
+        clearInterval(spawnTimer);
+        
+        // Turn off physical hardware webcam access pipeline
+        if (webcamElement.srcObject) {
+            webcamElement.srcObject.getTracks().forEach(track => track.stop());
+        }
+
+        const name = document.getElementById('codename').value.trim();
+        saveScore(name, score);
+        
+        document.getElementById('over-msg').textContent = msg;
+        document.getElementById('final-score').textContent = score + " Points";
+        showScreen('screen-over');
+        updateLeaderboardUI();
+    }
+
+    function saveScore(name, score) {
+        let scores = JSON.parse(localStorage.getItem('bombGameScores') || '[]');
+        scores.push({ name, score });
+        scores.sort((a, b) => b.score - a.score);
+        localStorage.setItem('bombGameScores', JSON.stringify(scores.slice(0, 10)));
+    }
+
+    function updateLeaderboardUI() {
+        const container = document.getElementById('leaderboard-container');
+        const scores = JSON.parse(localStorage.getItem('bombGameScores') || '[]');
+        container.innerHTML = '';
+
+        if(scores.length === 0) {
+            container.innerHTML = '<div style="text-align:center; padding:20px; color:#aaa;">No metrics registered.</div>';
+            return;
+        }
+
+        scores.forEach((s, index) => {
+            let badgeText = "Bawi Nalang Next Time";
+            let badgeClass = "b-others";
+
+            if (index === 0) { badgeText = "NAPAKALAKAS!"; badgeClass = "b-top1"; }
+            else if (index === 1) { badgeText = "MALAKAS"; badgeClass = "b-top2"; }
+            else if (index === 2) { badgeText = "Pwede Na"; badgeClass = "b-top3"; }
+
+            container.innerHTML += `
+                <div class="leaderboard-entry">
+                    <div>
+                        <strong>${index + 1}. ${escapeHtml(s.name)}</strong>
+                        <span class="badge ${badgeClass}">${badgeText}</span>
+                    </div>
+                    <div style="font-weight:bold; color:#e67e22;">${s.score} pts</div>
+                </div>
+            `;
+        });
+    }
+
+    function showScreen(id) {
+        document.getElementById('screen-start').classList.add('hidden');
+        document.getElementById('screen-play').classList.add('hidden');
+        document.getElementById('screen-over').classList.add('hidden');
+        document.getElementById(id).classList.remove('hidden');
+    }
+
+    function resetToMenu() {
+        const area = document.getElementById('play-area');
+        area.querySelectorAll('.bomb').forEach(i => i.remove());
+        showScreen('screen-start');
+    }
+
+    function escapeHtml(str) {
+        return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+</script>
+
+</body>
+</html>
